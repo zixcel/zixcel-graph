@@ -1,0 +1,60 @@
+name: LadybugDB adoption validation
+on:
+  pull_request:
+    paths:
+      - 'validation/ladybugdb/**'
+      - '.github/workflows/ladybugdb-validation.yml'
+permissions:
+  contents: read
+jobs:
+  native-contract:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      LBUG_BUILD_FROM_SOURCE: '1'
+      CARGO_BUILD_JOBS: '2'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the declared toolchain
+        run: rustup toolchain install 1.97 --profile minimal
+      - name: Resolve and inspect the published crate
+        working-directory: validation/ladybugdb
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri 'https://static.crates.io/crates/lbug/lbug-0.23.1.crate' -OutFile "$env:RUNNER_TEMP/lbug.crate"
+          Get-FileHash "$env:RUNNER_TEMP/lbug.crate" -Algorithm SHA256
+          tar -xf "$env:RUNNER_TEMP/lbug.crate" -C "$env:RUNNER_TEMP"
+          Get-Content "$env:RUNNER_TEMP/lbug-0.23.1/.cargo_vcs_info.json"
+          Get-Content "$env:RUNNER_TEMP/lbug-0.23.1/Cargo.toml"
+          cargo +1.97 generate-lockfile
+          cargo +1.97 tree --locked --edges normal,build
+      - name: Build from source and exercise the native transaction contract
+        working-directory: validation/ladybugdb
+        shell: pwsh
+        run: cargo +1.97 run --locked -- "${{ runner.temp }}/zixcel-probe.lbdb"
+  existing-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 26fc14c25f5aa1f7c8c622e4e8e3efb86c5db104
+          persist-credentials: false
+      - name: Build and measure the existing resource fixture
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          rustc +1.97 -Vv
+          uname -a
+          lscpu
+          cargo +1.97 build --locked --release --features graph,redb --example resource-budget
+          stat --format='binary_bytes=%s' target/release/examples/resource-budget
+          /usr/bin/time -v target/release/examples/resource-budget 1000 4
