@@ -87,3 +87,30 @@ jobs:
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 generate-lockfile
           cargo +1.97 run --locked -- "$RUNNER_TEMP/zixcel-probe.lbdb"
+  rust-advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve Rust dependencies of the adoption probe
+        working-directory: validation/ladybugdb
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 generate-lockfile
+          sha256sum Cargo.lock
+      - name: Verify the RustSec binary and audit the exact lockfiles
+        shell: bash
+        run: |
+          audit_dir="$RUNNER_TEMP/rustsec"
+          mkdir "$audit_dir"
+          archive=cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz
+          curl --fail --location --silent --show-error "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/$archive" --output "$audit_dir/$archive"
+          cd "$audit_dir"
+          echo "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  $archive" | sha256sum -c -
+          tar -xzf "$archive"
+          auditor=$(find "$audit_dir" -type f -name cargo-audit -print -quit)
+          test -x "$auditor"
+          "$auditor" audit --deny warnings --file "$GITHUB_WORKSPACE/Cargo.lock"
+          "$auditor" audit --deny warnings --file "$GITHUB_WORKSPACE/validation/ladybugdb/Cargo.lock"
