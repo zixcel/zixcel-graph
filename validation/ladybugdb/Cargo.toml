@@ -8,3 +8,5 @@ publish = false
 
 [dependencies]
 lbug = "=0.23.1"
+serde_json = "1"
+zixcel-graph = { path = "../..", default-features = false }

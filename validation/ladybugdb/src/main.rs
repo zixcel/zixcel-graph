@@ -1,3 +1,5 @@
+mod publication;
+
 use lbug::{Connection, Database, SystemConfig, Value};
 use std::{error::Error, io, path::PathBuf};
 
@@ -58,5 +60,5 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert_eq!(count(&reader, "MATCH (r:Revision {id: 'discarded'}) RETURN count(r)")?, 0);
     assert_eq!(count(&reader, "MATCH (:Vertex {id: 'a'})-[:Link*2..2]->(:Vertex {id: 'c'}) RETURN count(*)")?, 1);
     println!("native transaction visibility, rollback, reopen and two-hop traversal passed");
-    Ok(())
+    publication::exercise()
 }
