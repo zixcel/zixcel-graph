@@ -58,3 +58,32 @@ jobs:
           cargo +1.97 build --locked --release --features graph,redb --example resource-budget
           stat --format='binary_bytes=%s' target/release/examples/resource-budget
           /usr/bin/time -v target/release/examples/resource-budget 1000 4
+  upstream-release-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download and verify the upstream static release
+        shell: bash
+        run: |
+          release_dir="$RUNNER_TEMP/lbug-upstream"
+          mkdir "$release_dir"
+          archive=liblbug-static-linux-x86_64-compat.tar.gz
+          curl --fail --location --silent --show-error "https://github.com/LadybugDB/ladybug/releases/download/v0.23.1/$archive" --output "$release_dir/$archive"
+          cd "$release_dir"
+          echo "e7d0d5962a20cecadb6dd6474c49f0003e6f9af72d347e2b3d2c7cf760b7a510  $archive" | sha256sum -c -
+          tar -xzf "$archive"
+          library=$(find "$release_dir" -type f -name liblbug.a -print -quit)
+          header=$(find "$release_dir" -type f -name lbug.hpp -print -quit)
+          test -n "$library" && test -n "$header"
+          echo "LBUG_LIBRARY_DIR=$(dirname "$library")" >> "$GITHUB_ENV"
+          echo "LBUG_INCLUDE_DIR=$(dirname "$header")" >> "$GITHUB_ENV"
+      - name: Run the API and publication contracts with the verified static release
+        working-directory: validation/ladybugdb
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 generate-lockfile
+          cargo +1.97 run --locked -- "$RUNNER_TEMP/zixcel-probe.lbdb"

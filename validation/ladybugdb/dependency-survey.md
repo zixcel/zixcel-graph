@@ -32,3 +32,17 @@ The GitHub connection exposed 125 managed repositories. Their recursive default-
 | vpremises/reforge | [`b96289a14de9`](https://github.com/vpremises/reforge/tree/b96289a14de961682dca4b0f2160098ffe775234) | Lockfile | `Cargo.lock` |
 | zixcel/devino | [`9dad68b61691`](https://github.com/zixcel/devino/tree/9dad68b61691a441fb5e74cb44d81b83fa5a86c5) | Lockfile | `Cargo.lock` |
 | zixcel/zixcel-local-inference | [`5696f49ba32a`](https://github.com/zixcel/zixcel-local-inference/tree/5696f49ba32ac5f84c61725af6b2dd6d2d96b1ad) | Manifest | `Cargo.lock`, `Cargo.toml` |
+
+## Direct source use
+
+The scan read 623 Rust files from the directly dependent repositories and their affected workspaces. These are files containing explicit crate references. Type propagation through re-exports and callers still requires build verification.
+
+| Repository | Files with explicit references | Principal API surface |
+| --- | ---: | --- |
+| hathq/hat-execution-evidence | 4 | Attestation verification and durable evidence commits |
+| hathq/hat-protocol-schema-debugger | 1 | Persistent graph inspection |
+| hathq/hat-specifications | 2 | Attestation and verification material |
+| hathq/hatter | 80 | Graph transactions, exact dependencies, recovery, retention and receipts |
+| neo-erp/nerp-console | 12 | Optional persistent graph projection and bounded graph updates |
+| semantic-language/sem-lang | 13 | Commit mechanics, application-owned transactional state, retention and workspace graph |
+| zixcel/zixcel-local-inference | 4 | Durable revision cache, in-memory commit processing and receipts |
