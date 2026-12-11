@@ -1,4 +1,5 @@
 mod publication;
+mod recovery;
 
 use lbug::{Connection, Database, SystemConfig, Value};
 use std::{error::Error, io, path::PathBuf};
@@ -23,11 +24,14 @@ fn config() -> SystemConfig {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = std::env::args_os().skip(1);
     let path = PathBuf::from(
-        std::env::args_os()
-            .nth(1)
+        args.next()
             .ok_or_else(|| io::Error::other("expected a fresh database path"))?,
     );
+    if let Some(mode) = args.next() {
+        return recovery::child(&path, mode == "committed");
+    }
     assert!(!path.exists());
     {
         let db = Database::new(&path, config())?;
@@ -35,18 +39,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         let other = Connection::new(&db)?;
         writer.query("CREATE NODE TABLE Vertex(id STRING, PRIMARY KEY(id))")?;
         writer.query("CREATE NODE TABLE Revision(id STRING, PRIMARY KEY(id))")?;
-        writer.query("CREATE REL TABLE Link(FROM Vertex TO Vertex)")?;
+        writer.query("CREATE REL TABLE Link(FROM Vertex TO Vertex, edge_id STRING)")?;
+        writer.query("CREATE CONSTRAINT link_identity FOR ()-[edge:Link]-() REQUIRE edge.edge_id IS UNIQUE")?;
         writer.query("BEGIN TRANSACTION")?;
         let mut insert = writer.prepare("CREATE (:Vertex {id: $id})")?;
         for id in ["a", "b", "c"] {
             writer.execute(&mut insert, vec![("id", Value::String(id.into()))])?;
         }
-        writer.query("MATCH (a:Vertex {id: 'a'}), (b:Vertex {id: 'b'}), (c:Vertex {id: 'c'}) CREATE (a)-[:Link]->(b), (b)-[:Link]->(c)")?;
+        writer.query("MATCH (a:Vertex {id: 'a'}), (b:Vertex {id: 'b'}), (c:Vertex {id: 'c'}) CREATE (a)-[:Link {edge_id: 'ab'}]->(b), (b)-[:Link {edge_id: 'bc'}]->(c)")?;
         writer.query("CREATE (:Revision {id: 'committed'})")?;
         assert!(other.query("BEGIN TRANSACTION").is_err());
         assert_eq!(count(&other, "MATCH (v:Vertex) RETURN count(v)")?, 0);
         assert_eq!(count(&other, "MATCH (r:Revision) RETURN count(r)")?, 0);
         writer.query("COMMIT")?;
+        assert!(
+            writer
+                .query("MATCH (a:Vertex {id: 'a'}), (c:Vertex {id: 'c'}) CREATE (a)-[:Link {edge_id: 'ab'}]->(c)")
+                .is_err()
+        );
 
         writer.query("BEGIN TRANSACTION")?;
         writer.query("CREATE (:Vertex {id: 'discarded'})")?;
@@ -60,5 +70,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert_eq!(count(&reader, "MATCH (r:Revision {id: 'discarded'}) RETURN count(r)")?, 0);
     assert_eq!(count(&reader, "MATCH (:Vertex {id: 'a'})-[:Link*2..2]->(:Vertex {id: 'c'}) RETURN count(*)")?, 1);
     println!("native transaction visibility, rollback, reopen and two-hop traversal passed");
-    publication::exercise()
+    publication::exercise()?;
+    recovery::exercise(&path)
 }
