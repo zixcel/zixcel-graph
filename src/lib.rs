@@ -1,5 +1,7 @@
 //! Property graph transactions over the independent Zixcel revision foundation.
 
+pub mod revision;
+
 #[cfg(feature = "graph")]
 mod backend;
 #[cfg(feature = "graph")]
