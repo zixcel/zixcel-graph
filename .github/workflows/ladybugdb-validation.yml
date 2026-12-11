@@ -116,3 +116,24 @@ jobs:
           "$auditor" audit --deny warnings --file "$GITHUB_WORKSPACE/Cargo.lock" || status=1
           "$auditor" audit --deny warnings --file "$GITHUB_WORKSPACE/validation/ladybugdb/Cargo.lock" || status=1
           exit "$status"
+  bundled-native-advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the published crate contains the Brotli advisory fix
+        working-directory: validation/ladybugdb
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 generate-lockfile
+          cargo +1.97 fetch --locked
+          manifest=$(cargo +1.97 metadata --locked --format-version 1 | jq -er '.packages[] | select(.name == "lbug" and .version == "0.23.1") | .manifest_path')
+          header="$(dirname "$manifest")/lbug-src/third_party/brotli/c/include/brotli/decode.h"
+          test -f "$header"
+          if ! grep -q 'BLOCK_SWITCH' "$header"; then
+            echo '::error::Published lbug 0.23.1 bundles Brotli without the CVE-2026-111497 patch marker. Confirm upstream remediation before product acceptance.'
+            exit 1
+          fi
