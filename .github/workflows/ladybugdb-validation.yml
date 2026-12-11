@@ -116,12 +116,3 @@ jobs:
           "$auditor" audit --deny warnings --file "$GITHUB_WORKSPACE/Cargo.lock" || status=1
           "$auditor" audit --deny warnings --file "$GITHUB_WORKSPACE/validation/ladybugdb/Cargo.lock" || status=1
           exit "$status"
-      - name: Record resolver output for reviewed dependency updates
-        if: failure()
-        shell: bash
-        run: |
-          cargo +1.97 update -p rustix
-          cargo +1.97 update -p serde
-          printf 'CANDIDATE_LOCK='
-          base64 -w 0 Cargo.lock
-          printf '\n'
