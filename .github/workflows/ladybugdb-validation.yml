@@ -1,0 +1,139 @@
+name: LadybugDB adoption validation
+on:
+  pull_request:
+    paths:
+      - 'validation/ladybugdb/**'
+      - '.github/workflows/ladybugdb-validation.yml'
+permissions:
+  contents: read
+jobs:
+  native-contract:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      LBUG_BUILD_FROM_SOURCE: '1'
+      CARGO_BUILD_JOBS: '2'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the declared toolchain
+        run: rustup toolchain install 1.97 --profile minimal
+      - name: Resolve and inspect the published crate
+        working-directory: validation/ladybugdb
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri 'https://static.crates.io/crates/lbug/lbug-0.23.1.crate' -OutFile "$env:RUNNER_TEMP/lbug.crate"
+          Get-FileHash "$env:RUNNER_TEMP/lbug.crate" -Algorithm SHA256
+          tar -xf "$env:RUNNER_TEMP/lbug.crate" -C "$env:RUNNER_TEMP"
+          Get-Content "$env:RUNNER_TEMP/lbug-0.23.1/.cargo_vcs_info.json"
+          Get-Content "$env:RUNNER_TEMP/lbug-0.23.1/Cargo.toml"
+          cargo +1.97 generate-lockfile
+          cargo +1.97 tree --locked --edges normal,build
+      - name: Build from source and exercise the native transaction contract
+        working-directory: validation/ladybugdb
+        shell: pwsh
+        run: cargo +1.97 run --locked -- "${{ runner.temp }}/zixcel-probe.lbdb"
+  existing-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 26fc14c25f5aa1f7c8c622e4e8e3efb86c5db104
+          persist-credentials: false
+      - name: Build and measure the existing resource fixture
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          rustc +1.97 -Vv
+          uname -a
+          lscpu
+          cargo +1.97 build --locked --release --features graph,redb --example resource-budget
+          stat --format='binary_bytes=%s' target/release/examples/resource-budget
+          /usr/bin/time -v target/release/examples/resource-budget 1000 4
+  upstream-release-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download and verify the upstream static release
+        shell: bash
+        run: |
+          release_dir="$RUNNER_TEMP/lbug-upstream"
+          mkdir "$release_dir"
+          archive=liblbug-static-linux-x86_64-compat.tar.gz
+          curl --fail --location --silent --show-error "https://github.com/LadybugDB/ladybug/releases/download/v0.23.1/$archive" --output "$release_dir/$archive"
+          cd "$release_dir"
+          echo "e7d0d5962a20cecadb6dd6474c49f0003e6f9af72d347e2b3d2c7cf760b7a510  $archive" | sha256sum -c -
+          tar -xzf "$archive"
+          library=$(find "$release_dir" -type f -name liblbug.a -print -quit)
+          header=$(find "$release_dir" -type f -name lbug.hpp -print -quit)
+          test -n "$library" && test -n "$header"
+          echo "LBUG_LIBRARY_DIR=$(dirname "$library")" >> "$GITHUB_ENV"
+          echo "LBUG_INCLUDE_DIR=$(dirname "$header")" >> "$GITHUB_ENV"
+      - name: Run the API and publication contracts with the verified static release
+        working-directory: validation/ladybugdb
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 generate-lockfile
+          cargo +1.97 run --locked -- "$RUNNER_TEMP/zixcel-probe.lbdb"
+  rust-advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve Rust dependencies of the adoption probe
+        working-directory: validation/ladybugdb
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 generate-lockfile
+          sha256sum Cargo.lock
+      - name: Verify the RustSec binary and audit the exact lockfiles
+        shell: bash
+        run: |
+          audit_dir="$RUNNER_TEMP/rustsec"
+          mkdir "$audit_dir"
+          archive=cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz
+          curl --fail --location --silent --show-error "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/$archive" --output "$audit_dir/$archive"
+          cd "$audit_dir"
+          echo "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  $archive" | sha256sum -c -
+          tar -xzf "$archive"
+          auditor=$(find "$audit_dir" -type f -name cargo-audit -print -quit)
+          test -x "$auditor"
+          status=0
+          "$auditor" audit --deny warnings --file "$GITHUB_WORKSPACE/Cargo.lock" || status=1
+          "$auditor" audit --deny warnings --file "$GITHUB_WORKSPACE/validation/ladybugdb/Cargo.lock" || status=1
+          exit "$status"
+  bundled-native-advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the published crate contains the Brotli advisory fix
+        working-directory: validation/ladybugdb
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 generate-lockfile
+          cargo +1.97 fetch --locked
+          manifest=$(cargo +1.97 metadata --locked --format-version 1 | jq -er '.packages[] | select(.name == "lbug" and .version == "0.23.1") | .manifest_path')
+          header="$(dirname "$manifest")/lbug-src/third_party/brotli/c/include/brotli/decode.h"
+          test -f "$header"
+          if ! grep -q 'BLOCK_SWITCH' "$header"; then
+            echo '::error::Published lbug 0.23.1 bundles Brotli without the CVE-2026-111497 patch marker. Confirm upstream remediation before product acceptance.'
+            exit 1
+          fi
